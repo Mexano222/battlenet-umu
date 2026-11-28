@@ -42,11 +42,12 @@ let
 	cfg = battlenet.addons;
 	json = pkgs.formats.json {};
 
-  useTokenFile = cfg.tokenFiles.cfcore != null;
+  useTokenFile = cfg.tokenFile != null;
 
   # An attr to be set to xdg.configFile for main config
   mainConfigJson = json.generate "instawow-config.json" (
-    {
+    lib.optionalAttrs useTokenFile { auto_update_check = true; }
+    // lib.optionalAttrs (!useTokenFile) {
       access_tokens = {
         inherit (cfg.tokens) cfcore github;
         wago_addons = cfg.tokens.wagoAddons;
@@ -59,20 +60,6 @@ let
   mainConfigAttr = {
     "instawow/config.json".source = mainConfigJson;
   };
-
-  # Merges the secret into a real (non-store) config file at runtime
-  renderConfig = pkgs.writeShellScript "instawow-render-config" ''
-    set -eu
-    umask 077
-    dir="''${XDG_CONFIG_HOME:-$HOME/.config}/instawow"
-    mkdir -p "$dir"
-    tmp="$(mktemp "$dir/config.json.XXXXXX")"
-    ${pkgs.jq}/bin/jq \
-    --rawfile cfcore ${lib.escapeShellArg cfg.tokenFiles.cfcore} \
-    '.access_tokens.cfcore = ($cfcore | rtrimstr("\n"))' \
-    ${mainConfigJson} > "$tmp"
-    mv -f "$tmp" "$dir/config.json"
-  '';
 
 	profileToConfig = profile: {
 		profile = profile.name;
@@ -106,7 +93,8 @@ let
 	};	
 	
 	hasMainConfig =
-	cfg.tokens.cfcore != null
+  useTokenFile
+	  || cfg.tokens.cfcore != null
 		|| cfg.tokens.github != null
 		|| cfg.tokens.wagoAddons != null
 		|| cfg.extraConfig != { };
@@ -119,25 +107,10 @@ in
 			type = lib.types.package;
 			default = pkgs.instawow;
 		};
-    tokenFiles = lib.mkOption {
-      description = "Paths to files holding API tokens";
-      type = lib.types.submodule {
-        options = {
-          cfcore = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-          };
-          github = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-          };
-          wagoAddons = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-          };
-        };
-      };
-      default = { };
+    tokenFile = lib.mkOption {
+      description = "Path to a JSON file with API tokens";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
     };
 		tokens = lib.mkOption {
 			description = "API tokens for addon providers";
@@ -170,8 +143,13 @@ in
 
 	config = lib.mkIf cfg.enable {
 		home.packages = [ syncPackage  cfg.package ];
-		xdg.configFile = profileConfigsAttr // lib.optionalAttrs (hasMainConfig && !useTokenFile) mainConfigAttr ;
-		
+    xdg.configFile = profileConfigsAttr
+      // lib.optionalAttrs hasMainConfig mainConfigAttr
+      // lib.optionalAttrs useTokenFile {
+        "instawow/config.access_tokens.json".source =
+          config.lib.file.mkOutOfStoreSymlink cfg.tokenFile;
+      };	
+
 		systemd.user.services.wow-addon-sync = {
 			Unit = {
 				Description = "Sync WoW addons to the declared options on every boot";
@@ -181,7 +159,6 @@ in
 
 			Service = {	
 				Type = "oneshot";
-        ExecStartPre = lib.optional useTokenFile "${renderConfig}";
 				ExecStart = map ( 
 					profile: "${lib.getExe syncPackage} ${profile.name}" 
 				) cfg.versions;
