@@ -40,10 +40,9 @@ programs.battlenet-umu = {
 	];
 	addons = {
 		enable = true;
-        tokenFiles = {
-            # example using agenix
-            cfcore = config.age.secrets.cfcore.path;
-        };
+		# Keep tokens out of the Nix store: point at a JSON file such as
+		# {"cfcore": "KEY"}, e.g. decrypted by agenix or sops-nix.
+		tokenFile = osConfig.age.secrets.instawow-tokens.path;
         # or tokens as plaintext instead
 		# tokens = {
 		# 	wagoAddons = "SECRET";
